@@ -1,0 +1,203 @@
+{
+  "entities": [
+    {
+      "id": "ent_OrderStatus",
+      "name": "OrderStatus",
+      "kind": "enum",
+      "attributes": [
+        {
+          "name": "PENDING",
+          "type": "enum_value",
+          "visibility": "unspecified"
+        },
+        {
+          "name": "PAID",
+          "type": "enum_value",
+          "visibility": "unspecified"
+        },
+        {
+          "name": "SHIPPED",
+          "type": "enum_value",
+          "visibility": "unspecified"
+        },
+        {
+          "name": "CANCELLED",
+          "type": "enum_value",
+          "visibility": "unspecified"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "id": "ent_Customer",
+      "name": "Customer",
+      "kind": "class",
+      "attributes": [
+        {
+          "name": "customerId",
+          "type": "UUID",
+          "visibility": "private"
+        },
+        {
+          "name": "email",
+          "type": "String",
+          "visibility": "private"
+        },
+        {
+          "name": "name",
+          "type": "String",
+          "visibility": "public"
+        }
+      ],
+      "methods": [
+        {
+          "name": "placeOrder",
+          "params": [
+            {
+              "name": "cart",
+              "type": "ShoppingCart"
+            }
+          ],
+          "returns": "Order",
+          "visibility": "public"
+        }
+      ]
+    },
+    {
+      "id": "ent_ShoppingCart",
+      "name": "ShoppingCart",
+      "kind": "class",
+      "attributes": [
+        {
+          "name": "cartId",
+          "type": "UUID",
+          "visibility": "private"
+        },
+        {
+          "name": "items",
+          "type": "List<CartItem>",
+          "visibility": "private"
+        }
+      ],
+      "methods": [
+        {
+          "name": "addItem",
+          "params": [
+            {
+              "name": "product",
+              "type": "Product"
+            },
+            {
+              "name": "qty",
+              "type": "Int"
+            }
+          ],
+          "returns": "void",
+          "visibility": "public"
+        },
+        {
+          "name": "calculateTotal",
+          "params": [],
+          "returns": "Decimal",
+          "visibility": "public"
+        }
+      ]
+    },
+    {
+      "id": "ent_Order",
+      "name": "Order",
+      "kind": "class",
+      "attributes": [
+        {
+          "name": "orderId",
+          "type": "UUID",
+          "visibility": "private"
+        },
+        {
+          "name": "status",
+          "type": "OrderStatus",
+          "visibility": "private"
+        },
+        {
+          "name": "totalAmount",
+          "type": "Decimal",
+          "visibility": "private"
+        }
+      ],
+      "methods": [
+        {
+          "name": "confirmPayment",
+          "params": [],
+          "returns": "Boolean",
+          "visibility": "public"
+        },
+        {
+          "name": "cancel",
+          "params": [],
+          "returns": "void",
+          "visibility": "public"
+        }
+      ]
+    },
+    {
+      "id": "ent_Product",
+      "name": "Product",
+      "kind": "class",
+      "attributes": [
+        {
+          "name": "sku",
+          "type": "String",
+          "visibility": "private"
+        },
+        {
+          "name": "title",
+          "type": "String",
+          "visibility": "public"
+        },
+        {
+          "name": "price",
+          "type": "Decimal",
+          "visibility": "public"
+        },
+        {
+          "name": "stockCount",
+          "type": "Int",
+          "visibility": "private"
+        }
+      ],
+      "methods": [
+        {
+          "name": "reserveStock",
+          "params": [
+            {
+              "name": "qty",
+              "type": "Int"
+            }
+          ],
+          "returns": "Boolean",
+          "visibility": "public"
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "source": "ent_Customer",
+      "target": "ent_Order",
+      "type": "association",
+      "source_multiplicity": "1"
+    },
+    {
+      "source": "ent_Customer",
+      "target": "ent_ShoppingCart",
+      "type": "composition",
+      "source_multiplicity": "1"
+    },
+    {
+      "source": "ent_Order",
+      "target": "ent_Product",
+      "type": "composition",
+      "source_multiplicity": "1"
+    }
+  ]
+}

@@ -44,3 +44,7 @@ class RelationshipIR(BaseModel):
     target: str  # Entity ID (e.g., "ent_Order")
     type: RelationType
     source_multiplicity: str | None
+
+class DataModelIR(BaseModel):
+    entities: list[EntityIR] = Field(default_factory=list)
+    relationships: list[RelationshipIR] = Field(default_factory=list)
