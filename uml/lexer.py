@@ -1,16 +1,37 @@
-from .tokens import Token, TokenType
+from uml.tokens import Token, TokenType
+
 
 class LexerError(Exception):
-    """Raised when the lexer encounters an unexpected character or unterminated string."""
+    """Raised when the lexer encounters an invalid character or unterminated string."""
     pass
 
-KEYWORDS: dict[str, TokenType] = {
+
+# Longest-match first so multi-char arrows are always matched before single chars
+ARROWS = (
+    "<|--",
+    "--|>",
+    "<|..",
+    "..|>",
+    "*--",
+    "--*",
+    "o--",
+    "--o",
+    "-->",
+    "<--",
+    "..>",
+    "<..",
+    "--",
+    "..",
+)
+
+KEYWORDS = {
     "class": TokenType.CLASS,
     "interface": TokenType.INTERFACE,
     "enum": TokenType.ENUM,
     "abstract": TokenType.ABSTRACT,
 }
-SINGLE_CHAR_TOKENS: dict[str, TokenType] = {
+
+SINGLE_CHAR_TOKENS = {
     "{": TokenType.LBRACE,
     "}": TokenType.RBRACE,
     "(": TokenType.LPAREN,
@@ -19,142 +40,142 @@ SINGLE_CHAR_TOKENS: dict[str, TokenType] = {
     ",": TokenType.COMMA,
 }
 
-# Ordered longest-first so multi-char arrows match before shorter ones
-ARROWS: tuple[str, ...] = (
-    "--|>", "<|--", "..|>", "<|..",
-    "-->", "<--", "..>", "<..",
-    "*--", "--*", "o--", "--o",
-    "--", "..",
-)
-
 VISIBILITY_CHARS = {"+", "-", "#", "~"}
 
 
 class Lexer:
-    def __init__(self, text: str) -> None:
-        self.text = text
+    def __init__(self, source: str) -> None:
+        self.source = source
+        self.length = len(source)
         self.pos = 0
         self.line = 1
         self.col = 1
 
-    def _peek(self, offset: int = 0) -> str | None:
+    def _peek(self, offset: int = 0) -> str:
         idx = self.pos + offset
-        if idx < len(self.text):
-            return self.text[idx]
-        return None
+        return self.source[idx] if idx < self.length else ""
 
-    def _advance(self) -> str:
-        ch = self.text[self.pos]
-        self.pos += 1
-        if ch == "\n":
-            self.line += 1
-            self.col = 1
-        else:
-            self.col += 1
-        return ch
+    def _advance(self, count: int = 1) -> str:
+        chunk = self.source[self.pos : self.pos + count]
+        for ch in chunk:
+            if ch == "\n":
+                self.line += 1
+                self.col = 1
+            else:
+                self.col += 1
+        self.pos += count
+        return chunk
 
-    def _match_arrow(self) -> str | None:
-        for arrow in ARROWS:
-            if self.text.startswith(arrow, self.pos):
-                return arrow
-        return None
+    def _skip_line(self) -> None:
+        while self.pos < self.length and self._peek() != "\n":
+            self._advance()
 
     def _read_string(self) -> Token:
         start_line, start_col = self.line, self.col
-        self._advance()
+        self._advance()  # opening quote
         chars: list[str] = []
 
-        while (ch := self._peek()) is not None and ch != '"':
-            if ch == "\n":
+        while self.pos < self.length and self._peek() != '"':
+            if self._peek() == "\n":
                 raise LexerError(f"Unterminated string at line {start_line}, col {start_col}")
             chars.append(self._advance())
 
-        if self._peek() is None:
+        if self.pos >= self.length:
             raise LexerError(f"Unterminated string at line {start_line}, col {start_col}")
 
-        self._advance()  # consume closing "
+        self._advance()  # closing quote
         return Token(TokenType.STRING, "".join(chars), start_line, start_col)
 
-    def _read_directive(self) -> Token:
-        start_line, start_col = self.line, self.col
-        chars: list[str] = [self._advance()]  # consume @
-        while (ch := self._peek()) is not None and ch.isalpha():
-            chars.append(self._advance())
-
-        word = "".join(chars)
-        if word == "@startuml":
-            return Token(TokenType.STARTUML, word, start_line, start_col)
-        if word == "@enduml":
-            return Token(TokenType.ENDUML, word, start_line, start_col)
-        raise LexerError(f"Unknown directive '{word}' at line {start_line}, col {start_col}")
-
-    def _read_word(self) -> Token:
+    def _read_identifier(self) -> Token:
         start_line, start_col = self.line, self.col
         chars: list[str] = []
-        while (ch := self._peek()) is not None and (ch.isalnum() or ch in ("_", "<", ">", "[", "]")):
+
+        while self.pos < self.length and (self._peek().isalnum() or self._peek() in ("_", ".")):
+            # Stop before ".." arrow
+            if self._peek() == "." and self._peek(1) == ".":
+                break
             chars.append(self._advance())
 
-        word = "".join(chars)
-        token_type = KEYWORDS.get(word, TokenType.IDENTIFIER)
-        return Token(token_type, word, start_line, start_col)
+        # Handle generic types attached to an identifier (e.g., List<String>)
+        if self._peek() == "<":
+            depth = 0
+            while self.pos < self.length:
+                c = self._peek()
+                if c == "\n":
+                    break
+                chars.append(self._advance())
+                if c == "<":
+                    depth += 1
+                elif c == ">":
+                    depth -= 1
+                    if depth == 0:
+                        break
+
+        value = "".join(chars)
+        token_type = KEYWORDS.get(value, TokenType.IDENTIFIER)
+        return Token(token_type, value, start_line, start_col)
+
+    def _match_arrow(self) -> Token | None:
+        for arrow in ARROWS:
+            if self.source.startswith(arrow, self.pos):
+                start_line, start_col = self.line, self.col
+                self._advance(len(arrow))
+                return Token(TokenType.ARROW, arrow, start_line, start_col)
+        return None
 
     def tokenize(self) -> list[Token]:
         tokens: list[Token] = []
 
-        while (ch := self._peek()) is not None:
-            # Skip horizontal whitespace
-            if ch in (" ", "\t", "\r"):
+        while self.pos < self.length:
+            ch = self._peek()
+
+            # 1. Skip horizontal whitespace & trailing semicolons
+            if ch in (" ", "\t", "\r", ";"):
                 self._advance()
                 continue
 
-            # Skip PlantUML single-line comments
-            if ch == "'":
-                while (c := self._peek()) is not None and c != "\n":
-                    self._advance()
-                continue
-
-            # Newlines
+            # 2. Newlines
             if ch == "\n":
-                start_line, start_col = self.line, self.col
+                tokens.append(Token(TokenType.NEWLINE, "\n", self.line, self.col))
                 self._advance()
-                tokens.append(Token(TokenType.NEWLINE, "\n", start_line, start_col))
                 continue
 
-            # Directives (@startuml / @enduml)
-            if ch == "@":
-                tokens.append(self._read_directive())
+            # 3. Single-line comments (' ...) and @directives (@startuml / @enduml)
+            if ch in ("'", "@"):
+                self._skip_line()
                 continue
 
-            # Quoted strings ("0..*", "1")
+            # 4. Multi-character arrows (MUST run before visibility '-' and '<' / '>' fallback)
+            arrow_token = self._match_arrow()
+            if arrow_token is not None:
+                tokens.append(arrow_token)
+                continue
+
+            # 5. Single-character punctuation
+            if ch in SINGLE_CHAR_TOKENS:
+                tokens.append(Token(SINGLE_CHAR_TOKENS[ch], ch, self.line, self.col))
+                self._advance()
+                continue
+
+            # 6. Visibility modifiers (+, -, #, ~)
+            if ch in VISIBILITY_CHARS:
+                tokens.append(Token(TokenType.VISIBILITY, ch, self.line, self.col))
+                self._advance()
+                continue
+
+            # 7. Quoted strings ("1", "0..*", "bookmarked by")
             if ch == '"':
                 tokens.append(self._read_string())
                 continue
 
-            # Arrows (checked BEFORE visibility so '-' in '-->' isn't misread)
-            if (arrow := self._match_arrow()) is not None:
-                start_line, start_col = self.line, self.col
-                for _ in arrow:
-                    self._advance()
-                tokens.append(Token(TokenType.ARROW, arrow, start_line, start_col))
-                continue
-
-            # Visibility modifiers (+, -, #, ~)
-            if ch in VISIBILITY_CHARS:
-                start_line, start_col = self.line, self.col
-                self._advance()
-                tokens.append(Token(TokenType.VISIBILITY, ch, start_line, start_col))
-                continue
-
-            # Single-character punctuation
-            if ch in SINGLE_CHAR_TOKENS:
-                start_line, start_col = self.line, self.col
-                self._advance()
-                tokens.append(Token(SINGLE_CHAR_TOKENS[ch], ch, start_line, start_col))
-                continue
-
-            # Identifiers and keywords
+            # 8. Identifiers, keywords, and generic types
             if ch.isalpha() or ch == "_":
-                tokens.append(self._read_word())
+                tokens.append(self._read_identifier())
+                continue
+
+            # 9. Fallback: standalone reading-direction markers in relation labels (e.g., ": has >")
+            if ch in (">", "<"):
+                self._advance()
                 continue
 
             raise LexerError(f"Unexpected character '{ch}' at line {self.line}, col {self.col}")
